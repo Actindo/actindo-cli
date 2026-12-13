@@ -7,7 +7,7 @@ It includes the following third-party Go modules, compiled into the binary,
 each under the license reproduced below.
 
 ==============================================================================
-github.com/danieljoos/wincred v1.2.3
+github.com/danieljoos/wincred
 ==============================================================================
 
 --- LICENSE ---
@@ -35,7 +35,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-github.com/godbus/dbus/v5 v5.2.4
+github.com/godbus/dbus/v5
 ==============================================================================
 
 --- LICENSE ---
@@ -67,7 +67,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-github.com/google/uuid v1.6.0
+github.com/google/uuid
 ==============================================================================
 
 --- LICENSE ---
@@ -101,7 +101,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-github.com/inconshreveable/mousetrap v1.1.0
+github.com/inconshreveable/mousetrap
 ==============================================================================
 
 --- LICENSE ---
@@ -309,7 +309,7 @@ Apache License
    limitations under the License.
 
 ==============================================================================
-github.com/itchyny/gojq v0.12.20
+github.com/itchyny/gojq
 ==============================================================================
 
 --- LICENSE ---
@@ -337,7 +337,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-github.com/itchyny/timefmt-go v0.1.9
+github.com/itchyny/timefmt-go
 ==============================================================================
 
 --- LICENSE ---
@@ -365,7 +365,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-github.com/pelletier/go-toml/v2 v2.4.3
+github.com/pelletier/go-toml/v2
 ==============================================================================
 
 --- LICENSE ---
@@ -394,7 +394,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-github.com/spf13/cobra v1.10.2
+github.com/spf13/cobra
 ==============================================================================
 
 --- LICENSE.txt ---
@@ -575,7 +575,7 @@ Apache License
       of your accepting any such warranty or additional liability.
 
 ==============================================================================
-github.com/spf13/pflag v1.1.0
+github.com/spf13/pflag
 ==============================================================================
 
 --- LICENSE ---
@@ -610,7 +610,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-github.com/zalando/go-keyring v0.2.8
+github.com/zalando/go-keyring
 ==============================================================================
 
 --- LICENSE ---
@@ -638,7 +638,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-golang.org/x/sys v0.51.0
+golang.org/x/sys
 ==============================================================================
 
 --- LICENSE ---
@@ -672,7 +672,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-golang.org/x/term v0.49.0
+golang.org/x/term
 ==============================================================================
 
 --- LICENSE ---

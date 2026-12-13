@@ -92,7 +92,8 @@ func build() ([]byte, error) {
 			return nil, fmt.Errorf("%s %s has no license file", m[0], m[1])
 		}
 		sort.Strings(files)
-		fmt.Fprintf(&b, "\n%s\n%s %s\n%s\n", strings.Repeat("=", 78), m[0], m[1], strings.Repeat("=", 78))
+		// No version: an update that keeps the license leaves NOTICE unchanged.
+		fmt.Fprintf(&b, "\n%s\n%s\n%s\n", strings.Repeat("=", 78), m[0], strings.Repeat("=", 78))
 		for _, name := range files {
 			text, err := os.ReadFile(filepath.Join(m[2], name))
 			if err != nil {
