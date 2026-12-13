@@ -31,7 +31,8 @@ var ignoredHeaders = map[string]bool{
 }
 
 // moduleCommand builds the command tree of one module from its view.
-func (a *App) moduleCommand(key, label string, view []byte, live bool) (*cobra.Command, error) {
+func (a *App) moduleCommand(m spec.Module, view []byte, live bool) (*cobra.Command, error) {
+	key, label := m.Key, m.Name
 	doc, err := spec.ParseDocument(view)
 	if err != nil {
 		return nil, fmt.Errorf("module %s: %w", key, err)
@@ -40,10 +41,14 @@ func (a *App) moduleCommand(key, label string, view []byte, live bool) (*cobra.C
 	if err != nil {
 		return nil, fmt.Errorf("module %s: %w", key, err)
 	}
+	long := fmt.Sprintf("%s: commands for /api/v1/%s.", label, key)
+	if m.Description != "" {
+		long = label + "\n\n" + wrap(m.Description, 78) + "\n\n" + fmt.Sprintf("Commands for /api/v1/%s.", key)
+	}
 	mod := &cobra.Command{
 		Use:     key,
-		Short:   label,
-		Long:    fmt.Sprintf("%s: commands for /api/v1/%s.", label, key),
+		Short:   moduleShort(m),
+		Long:    long,
 		GroupID: groupModules,
 		Args:    groupArgs,
 		RunE:    showHelp,
@@ -303,6 +308,9 @@ func longHelp(c *spec.Command) string {
 			fmt.Fprintf(&b, "  <%s>  %s\n", spec.Kebab(p.Name), firstLine(p.Description))
 		}
 	}
+	if s := scopeHelp(op); s != "" {
+		b.WriteString("\n" + s)
+	}
 	switch {
 	case op.Method == "delete":
 		b.WriteString("\nDeletes data. Without a terminal it needs --yes.\n")
@@ -314,6 +322,18 @@ func longHelp(c *spec.Command) string {
 	}
 	if op.RequestBody != nil {
 		b.WriteString("\nThe body goes in --data; see --describe for its schema and an example.\n")
+	}
+	return b.String()
+}
+
+// scopeHelp states the scopes the API publishes for an operation.
+func scopeHelp(op *spec.Operation) string {
+	var b strings.Builder
+	if len(op.Scopes) > 0 {
+		fmt.Fprintf(&b, "Scopes: %s\n", strings.Join(op.Scopes, ", "))
+	}
+	if len(op.AnyScopes) > 0 {
+		fmt.Fprintf(&b, "One of the scopes: %s\n", strings.Join(op.AnyScopes, ", "))
 	}
 	return b.String()
 }

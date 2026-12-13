@@ -239,3 +239,71 @@ func TestOperationHelpers(t *testing.T) {
 		t.Errorf("content types %v", ct)
 	}
 }
+
+func buildFrom(t *testing.T, paths string) ([]*spec.Command, error) {
+	t.Helper()
+	doc, err := spec.ParseDocument([]byte(`{"openapi":"3.2.0","info":{"title":"t","version":"1"},"paths":` + paths + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return spec.Build("m", doc)
+}
+
+func names(cmds []*spec.Command) map[string]string {
+	out := map[string]string{}
+	for _, c := range cmds {
+		out[c.Name()] = strings.ToUpper(c.Op.Method) + " " + c.Op.Path
+	}
+	return out
+}
+
+func TestFixedCommandNames(t *testing.T) {
+	// A set name replaces the derived one and is never renamed; a derived
+	// name it takes yields with a numeric suffix.
+	cmds, err := buildFrom(t, `{
+	  "/api/v1/m/items":{"get":{},"post":{"x-actindo-command":"items list"}},
+	  "/api/v1/m/items/{key}/revisions":{"get":{"x-actindo-command":"items history"}},
+	  "/api/v1/m/items/{key}/barcodes":{"get":{"x-actindo-command":"Not Valid"}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := names(cmds)
+	want := map[string]string{
+		"items list":          "POST /api/v1/m/items",
+		"items list-2":        "GET /api/v1/m/items",
+		"items history":       "GET /api/v1/m/items/{key}/revisions",
+		"items barcodes list": "GET /api/v1/m/items/{key}/barcodes",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%v", got)
+	}
+	for n, op := range want {
+		if got[n] != op {
+			t.Errorf("%q = %q, want %q (all: %v)", n, got[n], op, got)
+		}
+	}
+	for _, c := range cmds {
+		if c.Fixed != (c.Op.Command == "items list" || c.Op.Command == "items history") {
+			t.Errorf("%s: fixed %v", c.Name(), c.Fixed)
+		}
+	}
+
+	// A set name's words are resources: a derived verb equal to one gets -op.
+	cmds, err = buildFrom(t, `{
+	  "/api/v1/m/items/{key}/archive":{"post":{}},
+	  "/api/v1/m/items/stats":{"get":{"x-actindo-command":"items archive count"}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := names(cmds); got["items archive-op"] != "POST /api/v1/m/items/{key}/archive" || got["items archive count"] == "" {
+		t.Fatalf("%v", got)
+	}
+
+	// Two set names alike, or a set name that is also a resource, are errors.
+	if _, err := buildFrom(t, `{"/api/v1/m/a":{"get":{"x-actindo-command":"x get"}},"/api/v1/m/b":{"get":{"x-actindo-command":"x get"}}}`); err == nil {
+		t.Error("duplicate set names accepted")
+	}
+	if _, err := buildFrom(t, `{"/api/v1/m/a":{"get":{"x-actindo-command":"items"}},"/api/v1/m/items/{k}":{"get":{}}}`); err == nil {
+		t.Error("set name equal to a resource accepted")
+	}
+}

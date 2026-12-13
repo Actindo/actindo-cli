@@ -53,12 +53,27 @@ type RequestBody struct {
 	Content     map[string]json.RawMessage `json:"content,omitempty"`
 }
 
+// Extensions the API sets on an operation for clients such as this CLI.
+const (
+	// CommandExtension names the command words below the module, replacing
+	// the derived name.
+	CommandExtension = "x-actindo-command"
+	// ScopesExtension lists the scopes a caller must all hold.
+	ScopesExtension = "x-actindo-scopes"
+	// AnyScopesExtension lists scopes of which a caller must hold one, in
+	// addition to ScopesExtension.
+	AnyScopesExtension = "x-actindo-any-scopes"
+)
+
 type rawOperation struct {
 	Summary     string       `json:"summary,omitempty"`
 	Description string       `json:"description,omitempty"`
 	Deprecated  bool         `json:"deprecated,omitempty"`
 	Parameters  []Parameter  `json:"parameters,omitempty"`
 	RequestBody *RequestBody `json:"requestBody,omitempty"`
+	Command     string       `json:"x-actindo-command,omitempty"`
+	Scopes      []string     `json:"x-actindo-scopes,omitempty"`
+	AnyScopes   []string     `json:"x-actindo-any-scopes,omitempty"`
 }
 
 // Operation is one method on one path.
@@ -70,6 +85,15 @@ type Operation struct {
 	Deprecated  bool
 	Parameters  []Parameter
 	RequestBody *RequestBody
+	// Command is the operation's x-actindo-command: the command words below
+	// the module, set by the API in place of the derived name.
+	Command string
+	// Scopes are the scopes a caller must all hold (x-actindo-scopes); nil
+	// when the API publishes no fixed gate for the operation.
+	Scopes []string
+	// AnyScopes are scopes of which a caller must also hold one
+	// (x-actindo-any-scopes).
+	AnyScopes []string
 }
 
 // ParseDocument decodes an OpenAPI document.
@@ -128,6 +152,9 @@ func (d *Document) Operations() ([]*Operation, error) {
 				Deprecated:  ro.Deprecated,
 				Parameters:  params,
 				RequestBody: body,
+				Command:     ro.Command,
+				Scopes:      ro.Scopes,
+				AnyScopes:   ro.AnyScopes,
 			})
 		}
 	}

@@ -4,12 +4,15 @@ This project talks to coreAI through the `actindo` command-line client. Every co
 call, run as the signed-in user.
 
 **Sign-in.** The user signs in; do not run `actindo login` yourself unless asked. Check with
-`actindo auth status --json` (exit code 3: not signed in). Ask the user for a restricted login
-for agent work: `actindo login https://<prefix>.actindo.com --read-only` or `--scopes …`.
+`actindo auth status --json` (exit code 3: not signed in or the login has ended).
+`grantedRestriction.readOnly` tells whether you may change data. Ask the user for a restricted
+login for agent work: `actindo login https://<prefix>.actindo.com --read-only` or `--scopes …`;
+`actindo scopes <module> <resource> <verb> …` prints the `--scopes` value the commands you need
+require.
 
 **Find commands.** `actindo --help` lists the modules; `actindo <module> --help` the resources;
-`actindo <module> <resource> <verb> --help` explains a command and its required scope;
-`--describe` prints its parameters, request body schema and an example as JSON. Load only what
+`actindo <module> <resource> <verb> --help` explains a command and its scopes;
+`--describe` prints its parameters, scopes, request body schema and an example as JSON. Load only what
 you need. `actindo api <METHOD> <path>` sends any request.
 
 **Shape output.** Output is compact JSON when piped. Use `--fields a,b` and `--jq '<expr>'` to keep

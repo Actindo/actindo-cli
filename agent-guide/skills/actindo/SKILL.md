@@ -14,11 +14,15 @@ signed-in user with that login's rights. Prefer it to hand-written HTTP calls.
 actindo auth status --json
 ```
 
-- Exit code 3 or `"signedIn": false`: ask the user to sign in. Do not sign in yourself unless asked.
+- Exit code 3 or `"signedIn": false`: ask the user to sign in, or to sign in again when the
+  login has ended. Do not sign in yourself unless asked.
+- `grantedRestriction` is what the login may do: `readOnly: true` means no change will succeed;
+  `scopes` lists the rights it may use, or `allRights: true`. Check it before you plan a change.
+  (`requestedRestriction` appears instead on older tenants: what was preselected at sign-in.)
 - For agent work, suggest a restricted login. The user confirms it in the browser:
   `actindo login https://<prefix>.actindo.com --read-only`, or limit scopes with
-  `--scopes material.materials.read,orders.orders.read`.
-- `requestedRestriction` shows what was preselected; the user may have narrowed it further.
+  `--scopes material.materials.read,orders.orders.read`. To get the scopes for the commands
+  you need: `actindo scopes materials get orders orders search`.
 - Several tenants: `--profile <name>` or `ACTINDO_PROFILE`.
 
 ## 2. Find the command
@@ -29,8 +33,8 @@ Commands come from the tenant's own API: `actindo <module> <resource…> <verb> 
 actindo --help                               # modules
 actindo materials --help                     # resources and verbs of a module
 actindo materials price-lists entries --help
-actindo materials put --help                 # what it does, required scope, flags
-actindo materials put --describe             # parameters, body schema, example (JSON)
+actindo materials put --help                 # what it does, scopes, flags
+actindo materials put --describe             # parameters, scopes, body schema, example (JSON)
 ```
 
 Verbs: `list` and `get` (GET), `search` (QUERY with a JSON body), `put` (PUT, full replace),
