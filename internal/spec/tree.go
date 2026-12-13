@@ -2,6 +2,7 @@ package spec
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -13,6 +14,8 @@ type Command struct {
 	Resource []string // literal path segments below the module, possibly empty
 	Verb     string
 	Op       *Operation
+	// Fixed means the API set the name (x-actindo-command); it is never renamed.
+	Fixed bool
 }
 
 // Name returns the command words below the module, e.g. "price-lists entries get".
@@ -50,12 +53,17 @@ const apiPrefix = "/api/v1/"
 //     resolveCollisions.
 //  7. A verb that equals a sub-resource name of the same resource gets the
 //     suffix "-op" (none on today's spec; guarded by a test).
+//  8. An operation with x-actindo-command takes those words verbatim. It
+//     stays out of rules 6 and 7 and is never renamed; its words count as
+//     resources for rule 7. A derived name equal to a set name yields: it
+//     gets the next free numeric suffix. A set name that equals another set
+//     name or a resource is an error.
 func Build(module string, doc *Document) ([]*Command, error) {
 	ops, err := doc.Operations()
 	if err != nil {
 		return nil, err
 	}
-	var cmds []*Command
+	var derived, fixed []*Command
 	for _, op := range ops {
 		if !strings.HasPrefix(op.Path, apiPrefix) {
 			continue
@@ -63,10 +71,21 @@ func Build(module string, doc *Document) ([]*Command, error) {
 		if op.Method == "post" && op.Deprecated && doc.HasMethod(op.Path, "query") {
 			continue
 		}
-		cmds = append(cmds, name(module, doc, op))
+		if commandWords.MatchString(op.Command) {
+			words := strings.Split(op.Command, " ")
+			fixed = append(fixed, &Command{
+				Module: module, Resource: words[:len(words)-1], Verb: words[len(words)-1], Op: op, Fixed: true,
+			})
+			continue
+		}
+		derived = append(derived, name(module, doc, op))
 	}
-	resolveCollisions(cmds)
-	resolveNodeConflicts(cmds)
+	resolveCollisions(derived)
+	yieldToFixed(derived, fixed)
+	cmds := append(derived, fixed...)
+	if err := resolveNodeConflicts(cmds); err != nil {
+		return nil, err
+	}
 	sort.Slice(cmds, func(i, j int) bool { return cmds[i].Name() < cmds[j].Name() })
 	if err := checkUnique(cmds); err != nil {
 		return nil, err
@@ -211,6 +230,42 @@ func resolveCollisions(cmds []*Command) {
 	}
 }
 
+// commandWords is the form of an x-actindo-command value; the API refuses any
+// other. A value that does not match is ignored and the name derived.
+var commandWords = regexp.MustCompile(`^[a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)*$`)
+
+// yieldToFixed renames a derived command whose name a set name (rule 8)
+// takes: it gets the next free numeric suffix.
+func yieldToFixed(derived, fixed []*Command) {
+	if len(fixed) == 0 {
+		return
+	}
+	taken := map[string]bool{}
+	setNames := map[string]bool{}
+	for _, c := range fixed {
+		setNames[c.Name()] = true
+	}
+	for _, c := range derived {
+		taken[c.Name()] = true
+	}
+	for k := range setNames {
+		taken[k] = true
+	}
+	for _, c := range derived {
+		if !setNames[c.Name()] {
+			continue
+		}
+		base := c.Verb
+		for i := 2; ; i++ {
+			c.Verb = fmt.Sprintf("%s-%d", base, i)
+			if !taken[c.Name()] {
+				break
+			}
+		}
+		taken[c.Name()] = true
+	}
+}
+
 func groups(cmds []*Command) [][]*Command {
 	by := map[string][]*Command{}
 	var keys []string
@@ -231,9 +286,10 @@ func groups(cmds []*Command) [][]*Command {
 	return out
 }
 
-// resolveNodeConflicts renames a verb that equals a sub-resource of the same
-// resource, since one command word cannot be both.
-func resolveNodeConflicts(cmds []*Command) {
+// resolveNodeConflicts renames a derived verb that equals a sub-resource of
+// the same resource, since one command word cannot be both. A set name
+// (rule 8) is not renamed: there the conflict is an error.
+func resolveNodeConflicts(cmds []*Command) error {
 	children := map[string]map[string]bool{}
 	for _, c := range cmds {
 		for i := range c.Resource {
@@ -245,10 +301,15 @@ func resolveNodeConflicts(cmds []*Command) {
 		}
 	}
 	for _, c := range cmds {
-		if children[strings.Join(c.Resource, " ")][c.Verb] {
-			c.Verb += "-op"
+		if !children[strings.Join(c.Resource, " ")][c.Verb] {
+			continue
 		}
+		if c.Fixed {
+			return fmt.Errorf("command %q (%s %s) is also a resource", c.FullName(), strings.ToUpper(c.Op.Method), c.Op.Path)
+		}
+		c.Verb += "-op"
 	}
+	return nil
 }
 
 func checkUnique(cmds []*Command) error {

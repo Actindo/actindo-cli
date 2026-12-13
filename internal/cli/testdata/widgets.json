@@ -5,6 +5,7 @@
     "/api/v1/widgets/items": {
       "get": {
         "summary": "List items",
+        "x-actindo-scopes": ["widgets.items.read"],
         "description": "Lists items.\n\nRequired scope: `widgets.items.read`",
         "parameters": [
           { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } },
@@ -17,6 +18,7 @@
       },
       "post": {
         "summary": "Create an item",
+        "x-actindo-scopes": ["widgets.items.write"],
         "parameters": [
           { "name": "idempotency-key", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }
         ],
@@ -30,9 +32,10 @@
       "parameters": [
         { "name": "key", "in": "path", "required": true, "description": "The item key.", "schema": { "type": "string" } }
       ],
-      "get": { "summary": "Get an item" },
+      "get": { "summary": "Get an item", "x-actindo-scopes": ["widgets.items.read"] },
       "put": {
         "summary": "Create or replace an item",
+        "x-actindo-scopes": ["widgets.items.write"],
         "requestBody": {
           "required": true,
           "content": {
@@ -45,13 +48,16 @@
       },
       "patch": {
         "summary": "Update an item",
+        "x-actindo-scopes": ["widgets.items.write"],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } }
       },
-      "delete": { "summary": "Delete an item" }
+      "delete": { "summary": "Delete an item", "x-actindo-scopes": ["widgets.items.write"] }
     },
     "/api/v1/widgets/items/{key}/archive": {
       "post": {
         "summary": "Archive an item",
+        "x-actindo-scopes": [],
+        "x-actindo-any-scopes": ["widgets.items.archive", "widgets.items.write"],
         "parameters": [
           { "name": "key", "in": "path", "required": true, "schema": { "type": "string" } },
           { "name": "idempotency-key", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }
@@ -61,12 +67,21 @@
     "/api/v1/widgets/items/search": {
       "query": {
         "summary": "Search items",
+        "x-actindo-scopes": ["widgets.items.read"],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } }
       },
       "post": {
         "summary": "Search items",
         "deprecated": true,
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } }
+      }
+    },
+    "/api/v1/widgets/items/{key}/revisions": {
+      "get": {
+        "summary": "List the revisions of an item",
+        "x-actindo-command": "items history",
+        "x-actindo-scopes": ["widgets.items.read"],
+        "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }]
       }
     },
     "/api/v1/widgets/busy": {

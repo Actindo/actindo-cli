@@ -71,6 +71,7 @@ type Metadata struct {
 	Issuer                        string   `json:"issuer"`
 	AuthorizationEndpoint         string   `json:"authorization_endpoint"`
 	TokenEndpoint                 string   `json:"token_endpoint"`
+	RevocationEndpoint            string   `json:"revocation_endpoint,omitempty"`
 	CodeChallengeMethodsSupported []string `json:"code_challenge_methods_supported"`
 	ISSParameterSupported         bool     `json:"authorization_response_iss_parameter_supported"`
 }
@@ -214,6 +215,48 @@ func (c *Client) Refresh(ctx context.Context, m *Metadata, refreshToken string) 
 		t.RefreshToken = refreshToken
 	}
 	return t, nil
+}
+
+// Revoke ends the login behind a token at the instance's revocation endpoint
+// (RFC 7009). The instance ends the whole login, whichever of its tokens is
+// sent. An unknown or already revoked token counts as revoked.
+func (c *Client) Revoke(ctx context.Context, m *Metadata, token, hint string) error {
+	if m.RevocationEndpoint == "" {
+		return errs.New(errs.ExitGeneral, "CLI.AUTH.NO_REVOCATION", "%s offers no token revocation", c.Origin)
+	}
+	form := url.Values{}
+	form.Set("token", token)
+	form.Set("client_id", ClientID)
+	if hint != "" {
+		form.Set("token_type_hint", hint)
+	}
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.RevocationEndpoint, strings.NewReader(form.Encode()))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		c.headers(req)
+		resp, err := c.http().Do(req)
+		if err != nil {
+			return errs.New(errs.ExitGeneral, "CLI.NETWORK", "reach %s: %v", c.Origin, err)
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests && attempt < httpx.MaxRetries {
+			if d, ok := httpx.RetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok {
+				if err := httpx.Sleep(ctx, d); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		if resp.StatusCode != http.StatusOK {
+			return errs.FromResponse(resp.StatusCode, body)
+		}
+		return nil
+	}
 }
 
 func (c *Client) token(ctx context.Context, m *Metadata, form url.Values) (*Tokens, error) {

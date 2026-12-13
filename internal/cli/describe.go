@@ -35,6 +35,8 @@ type description struct {
 	ChangesData bool             `json:"changesData"`
 	Idempotent  bool             `json:"idempotent,omitempty"`
 	Deprecated  bool             `json:"deprecated,omitempty"`
+	Scopes      []string         `json:"scopes,omitempty"`
+	AnyScopes   []string         `json:"anyScopes,omitempty"`
 	Arguments   []describedParam `json:"arguments,omitempty"`
 	Flags       []describedParam `json:"flags,omitempty"`
 	Body        *describedBody   `json:"body,omitempty"`
@@ -75,6 +77,8 @@ func (a *App) describe(cmd *cobra.Command, c *spec.Command) error {
 		Idempotent:  op.Idempotent(),
 		Deprecated:  op.Deprecated,
 		Description: op.Description,
+		Scopes:      op.Scopes,
+		AnyScopes:   op.AnyScopes,
 	}
 	for _, prm := range op.PathParams() {
 		d.Arguments = append(d.Arguments, describedParam{

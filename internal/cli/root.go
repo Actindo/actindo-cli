@@ -30,6 +30,7 @@ Get started:
   actindo login https://<prefix>.actindo.com --read-only
   actindo materials --help                          commands of a module
   actindo materials get SKU-1 --describe            what a command expects
+  actindo scopes materials list                     scopes for a restricted login
   actindo materials list --all --fields sku,name    every material as NDJSON
   actindo api GET /api/v1/materials/SKU-1           any request
 
@@ -94,7 +95,7 @@ func (a *App) newRoot() *cobra.Command {
 
 	root.AddGroup(&cobra.Group{ID: groupCore, Title: "Core commands:"}, &cobra.Group{ID: groupModules, Title: "Modules:"})
 	for _, c := range []*cobra.Command{
-		a.newLoginCmd(), a.newLogoutCmd(), a.newAuthCmd(), a.newAPICmd(), a.newMCPCmd(), a.newUpgradeCmd(), a.newVersionCmd(),
+		a.newLoginCmd(), a.newLogoutCmd(), a.newAuthCmd(), a.newScopesCmd(), a.newAPICmd(), a.newMCPCmd(), a.newUpgradeCmd(), a.newVersionCmd(),
 	} {
 		c.GroupID = groupCore
 		root.AddCommand(c)
@@ -110,7 +111,7 @@ const (
 
 // builtins are names a module cannot take.
 var builtins = map[string]bool{
-	"login": true, "logout": true, "auth": true, "api": true, "mcp": true, "upgrade": true,
+	"login": true, "logout": true, "auth": true, "scopes": true, "api": true, "mcp": true, "upgrade": true,
 	"version": true, "completion": true, "__complete": true, "__completeNoDesc": true,
 	"no-help-command": true,
 }
@@ -187,7 +188,7 @@ func (a *App) attachModules(ctx context.Context, root *cobra.Command, args []str
 		}
 		root.AddCommand(&cobra.Command{
 			Use:                m.Key,
-			Short:              m.Name,
+			Short:              moduleShort(m),
 			GroupID:            groupModules,
 			DisableFlagParsing: true,
 			RunE:               func(*cobra.Command, []string) error { return nil },
@@ -196,13 +197,13 @@ func (a *App) attachModules(ctx context.Context, root *cobra.Command, args []str
 	if target == "" || strings.HasPrefix(target, "-") {
 		return
 	}
-	label := target
+	mod := spec.Module{Key: target, Name: target}
 	for _, m := range mods {
 		if m.Key == target {
-			label = m.Name
+			mod = m
 		}
 	}
-	if cmd := a.loadModule(ctx, origin, target, label, live, known); cmd != nil {
+	if cmd := a.loadModule(ctx, origin, mod, live, known); cmd != nil {
 		root.AddCommand(cmd)
 	}
 }
@@ -224,11 +225,12 @@ func (a *App) moduleList(ctx context.Context, origin string) ([]spec.Module, boo
 
 // loadModule builds one module's command tree from the instance's view, or
 // from the snapshot (help only).
-func (a *App) loadModule(ctx context.Context, origin, key, label string, live, listed bool) *cobra.Command {
+func (a *App) loadModule(ctx context.Context, origin string, mod spec.Module, live, listed bool) *cobra.Command {
+	key := mod.Key
 	if origin != "" && live {
 		view, err := a.source(origin).View(ctx, key, false)
 		if err == nil {
-			if cmd, err := a.moduleCommand(key, label, view, true); err == nil {
+			if cmd, err := a.moduleCommand(mod, view, true); err == nil {
 				return cmd
 			} else {
 				a.infof("warning: %v", err)
@@ -245,11 +247,62 @@ func (a *App) loadModule(ctx context.Context, origin, key, label string, live, l
 	if !ok {
 		return nil
 	}
-	cmd, err := a.moduleCommand(key, label, view, false)
+	if mod.Description == "" {
+		for _, m := range snap.Modules {
+			if m.Key == key {
+				mod.Description = m.Description
+			}
+		}
+	}
+	cmd, err := a.moduleCommand(mod, view, false)
 	if err != nil {
 		return nil
 	}
 	return cmd
+}
+
+// moduleShort is a module's line in the root help: its label and the first
+// sentence of its description.
+func moduleShort(m spec.Module) string {
+	if s := firstSentence(m.Description); s != "" {
+		return m.Name + " — " + s
+	}
+	return m.Name
+}
+
+// firstSentence returns the text up to the first full stop that ends a
+// sentence.
+func firstSentence(s string) string {
+	s = strings.TrimSpace(s)
+	for i := 0; i < len(s); i++ {
+		if s[i] == '.' && (i+1 == len(s) || s[i+1] == ' ' || s[i+1] == '\n') {
+			return s[:i+1]
+		}
+	}
+	return s
+}
+
+// wrap breaks text into lines of at most width characters.
+func wrap(s string, width int) string {
+	var b strings.Builder
+	for i, para := range strings.Split(strings.TrimSpace(s), "\n") {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		n := 0
+		for j, w := range strings.Fields(para) {
+			if j > 0 && n+1+len([]rune(w)) > width {
+				b.WriteByte('\n')
+				n = 0
+			} else if j > 0 {
+				b.WriteByte(' ')
+				n++
+			}
+			b.WriteString(w)
+			n += len([]rune(w))
+		}
+	}
+	return b.String()
 }
 
 // classify turns cobra's own errors into usage errors.

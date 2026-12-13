@@ -51,6 +51,16 @@ type fake struct {
 	refresh    string            // the current refresh token
 	access     string            // the current access token
 	refreshes  int
+
+	// legacy plays an instance without /docs/modules, the login report and
+	// token revocation.
+	legacy       bool
+	viewETag     string     // the widgets view's ETag
+	listHits     int        // requests for /docs/modules
+	revocations  url.Values // the last revocation request
+	revokeStatus int        // the revocation endpoint's answer; 0 means 200
+	loginEnded   bool       // the login report answers 401
+	loginBody    string     // the login report's answer, if set
 }
 
 const totalItems = 230
@@ -61,8 +71,27 @@ func newFake(t *testing.T) *fake {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fake{t: t, codes: map[string]string{}, access: "access-1", refresh: "refresh-1"}
+	f := &fake{t: t, codes: map[string]string{}, access: "access-1", refresh: "refresh-1", viewETag: `"w1"`}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/docs/modules", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.listHits++
+		if f.legacy {
+			http.NotFound(w, r)
+			return
+		}
+		etag := `"l-` + strings.Trim(f.viewETag, `"`) + `"`
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"modules": []map[string]any{{
+			"key": "widgets", "label": "Widgets", "description": "Widgets for tests. They come and go.",
+			"url": "/docs/modules/widgets/json?examples=false", "etag": f.viewETag,
+		}}})
+	})
 	mux.HandleFunc("/docs/swagger-config", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"urls":[{"url":"/docs/json","name":"All modules"},{"url":"/docs/modules/widgets/json","name":"Widgets"}]}`))
 	})
@@ -70,22 +99,32 @@ func newFake(t *testing.T) *fake {
 		f.mu.Lock()
 		f.viewHits++
 		f.mu.Unlock()
-		w.Header().Set("ETag", `"w1"`)
-		if r.Header.Get("If-None-Match") == `"w1"` {
+		f.mu.Lock()
+		etag := f.viewETag
+		f.mu.Unlock()
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
 		_, _ = w.Write(view)
 	})
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		m := map[string]any{
 			"issuer":                           f.srv.URL,
 			"authorization_endpoint":           f.srv.URL + "/api/oauth/auth",
 			"token_endpoint":                   f.srv.URL + "/api/oauth/token",
 			"code_challenge_methods_supported": []string{"S256"},
 			"authorization_response_iss_parameter_supported": true,
-		})
+		}
+		f.mu.Lock()
+		if !f.legacy {
+			m["revocation_endpoint"] = f.srv.URL + "/api/oauth/revocation"
+		}
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(m)
 	})
+	mux.HandleFunc("/api/oauth/revocation", f.revoke)
 	mux.HandleFunc("/api/oauth/auth", f.authorize)
 	mux.HandleFunc("/api/oauth/token", f.token)
 	mux.HandleFunc("/api/v1/", f.api)
@@ -150,6 +189,27 @@ func (f *fake) token(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// revoke ends the login behind a token, as RFC 7009 and coreAI do.
+func (f *fake) revoke(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.revocations = r.PostForm
+	if f.revokeStatus != 0 {
+		problem(w, f.revokeStatus, "CORE.UNAVAILABLE")
+		return
+	}
+	if r.Method != http.MethodPost || r.PostForm.Get("client_id") != auth.ClientID || r.Header.Get("Authorization") != "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"unauthorized_client"}`))
+		return
+	}
+	if t := r.PostForm.Get("token"); t == f.refresh || t == f.access {
+		f.refresh, f.access = "revoked", "revoked"
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
 func problem(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
@@ -168,7 +228,21 @@ func (f *fake) api(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	path := r.URL.EscapedPath()
+	f.mu.Lock()
+	legacy, ended, loginBody := f.legacy, f.loginEnded, f.loginBody
+	f.mu.Unlock()
 	switch {
+	case path == "/api/v1/identity/login" && legacy:
+		problem(w, http.StatusNotFound, "CORE.ROUTE.NOT_FOUND")
+	case path == "/api/v1/identity/login" && ended:
+		problem(w, http.StatusUnauthorized, "CORE.AUTH.EXPIRED_TOKEN")
+	case path == "/api/v1/identity/login" && loginBody != "":
+		_, _ = w.Write([]byte(loginBody))
+	case path == "/api/v1/identity/login":
+		_, _ = w.Write([]byte(`{"user":{"identityId":"native:u1","username":"casey@example.com","displayName":"Casey Lee"},
+		  "tenant":{"host":"shop.example.com"},"client":{"id":"actindo-cli","kind":"cli"},"loginId":"login-1",
+		  "restriction":{"readOnly":true,"scopes":["widgets.items.read"]},
+		  "authorizedAt":"2026-12-13T09:00:00.000Z","tokenExpiresAt":"2026-12-13T10:00:00.000Z","loginExpiresAt":"2027-03-13T09:00:00.000Z"}`))
 	case path == "/api/v1/widgets/busy":
 		f.mu.Lock()
 		left := f.busyLeft
@@ -609,27 +683,71 @@ func TestNotSignedIn(t *testing.T) {
 	}
 }
 
-func TestCommandTreeIsCachedAndRevalidated(t *testing.T) {
-	e := newEnv(t)
-	mustCode(t, e.run("", "widgets", "items", "get", "W-1"), 0)
-	mustCode(t, e.run("", "widgets", "items", "get", "W-1"), 0)
-	if e.fake.viewHits != 1 {
-		t.Fatalf("view fetched %d times within the cache's max age", e.fake.viewHits)
-	}
-	// Age the cache: the next call revalidates (304) and still works.
-	meta := filepath.Join(os.Getenv("ACTINDO_CACHE_DIR"), "specs")
-	err := filepath.Walk(meta, func(p string, _ os.FileInfo, _ error) error {
-		if strings.HasSuffix(p, ".meta") {
-			return os.WriteFile(p, []byte(`{"etag":"\"w1\"","checkedAt":"2000-01-01T00:00:00Z"}`), 0o600)
+// ageCache makes every cached document stale, as if a minute had passed.
+func ageCache(t *testing.T) {
+	t.Helper()
+	err := filepath.Walk(filepath.Join(os.Getenv("ACTINDO_CACHE_DIR"), "specs"), func(p string, _ os.FileInfo, _ error) error {
+		if !strings.HasSuffix(p, ".meta") {
+			return nil
 		}
-		return nil
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		m["checkedAt"] = "2000-01-01T00:00:00Z"
+		raw, _ = json.Marshal(m)
+		return os.WriteFile(p, raw, 0o600)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestCommandTreeIsCachedAndRevalidated(t *testing.T) {
+	e := newEnv(t)
+	mustCode(t, e.run("", "widgets", "items", "get", "W-1"), 0)
+	mustCode(t, e.run("", "widgets", "items", "get", "W-1"), 0)
+	if e.fake.viewHits != 1 || e.fake.listHits != 1 {
+		t.Fatalf("view fetched %d, list %d times within the cache's max age", e.fake.viewHits, e.fake.listHits)
+	}
+	// Stale: the module list is revalidated (304), and its view ETag shows
+	// the cached view is current, so the view needs no request.
+	ageCache(t)
+	mustCode(t, e.run("", "widgets", "items", "get", "W-1"), 0)
+	if e.fake.viewHits != 1 || e.fake.listHits != 2 {
+		t.Fatalf("view hits %d, list hits %d", e.fake.viewHits, e.fake.listHits)
+	}
+	// A changed view is fetched again.
+	e.fake.mu.Lock()
+	e.fake.viewETag = `"w2"`
+	e.fake.mu.Unlock()
+	ageCache(t)
+	mustCode(t, e.run("", "widgets", "items", "get", "W-1"), 0)
+	if e.fake.viewHits != 2 {
+		t.Fatalf("view hits %d after the view changed", e.fake.viewHits)
+	}
+}
+
+func TestCommandTreeOnLegacyInstance(t *testing.T) {
+	e := newEnv(t)
+	e.fake.legacy = true
+	mustCode(t, e.run("", "widgets", "items", "get", "W-1"), 0)
+	mustCode(t, e.run("", "widgets", "items", "get", "W-1"), 0)
+	if e.fake.listHits != 1 {
+		t.Fatalf("/docs/modules asked %d times; its absence is not cached", e.fake.listHits)
+	}
+	// Stale: the view is revalidated with its own ETag.
+	ageCache(t)
 	mustCode(t, e.run("", "widgets", "items", "get", "W-1"), 0)
 	if e.fake.viewHits != 2 {
 		t.Fatalf("view hits %d", e.fake.viewHits)
+	}
+	r := e.run("", "--help")
+	mustCode(t, r, 0)
+	if !strings.Contains(r.out, "Widgets") || strings.Contains(r.out, "Widgets for tests") {
+		t.Fatalf("root help:\n%s", r.out)
 	}
 }
 
@@ -643,11 +761,67 @@ func TestHelpFromSpec(t *testing.T) {
 			t.Errorf("help lacks %q:\n%s", want, r.out)
 		}
 	}
+	r = e.run("", "widgets", "items", "list", "--help")
+	if !strings.Contains(r.out, "Scopes: widgets.items.read") {
+		t.Errorf("help lacks the scopes:\n%s", r.out)
+	}
+	r = e.run("", "widgets", "items", "archive", "--help")
+	if !strings.Contains(r.out, "One of the scopes: widgets.items.archive, widgets.items.write") {
+		t.Errorf("help lacks the scope choice:\n%s", r.out)
+	}
 	r = e.run("", "--help")
 	mustCode(t, r, 0)
-	if !strings.Contains(r.out, "widgets") || !strings.Contains(r.out, "Widgets") {
-		t.Errorf("root help lacks the module:\n%s", r.out)
+	if !strings.Contains(r.out, "widgets") || !strings.Contains(r.out, "Widgets — Widgets for tests.") ||
+		strings.Contains(r.out, "come and go") {
+		t.Errorf("root help lacks the module and its first sentence:\n%s", r.out)
 	}
+	r = e.run("", "widgets", "--help")
+	mustCode(t, r, 0)
+	if !strings.Contains(r.out, "Widgets for tests. They come and go.") {
+		t.Errorf("module help lacks the description:\n%s", r.out)
+	}
+}
+
+func TestFixedCommandName(t *testing.T) {
+	e := newEnv(t)
+	mustCode(t, e.run("", "widgets", "items", "history", "W-1"), 0)
+	if got := e.fake.last(); got.Method != "GET" || got.Path != "/api/v1/widgets/items/W-1/revisions" {
+		t.Fatalf("sent %s %s", got.Method, got.Path)
+	}
+	mustCode(t, e.run("", "widgets", "items", "revisions", "list", "W-1"), errs.ExitUsage)
+}
+
+func TestScopesCommand(t *testing.T) {
+	e := newEnv(t)
+	r := e.run("", "scopes", "widgets", "items", "list")
+	mustCode(t, r, 0)
+	if r.out != "widgets.items.read\n" || !strings.Contains(r.err, "--read-only") {
+		t.Fatalf("%q %q", r.out, r.err)
+	}
+	// A choice of scopes takes the first unless another command needs one.
+	r = e.run("", "scopes", "widgets", "items", "list", "widgets", "items", "archive")
+	mustCode(t, r, 0)
+	if r.out != "widgets.items.archive,widgets.items.read\n" || strings.Contains(r.err, "--read-only") {
+		t.Fatalf("%q %q", r.out, r.err)
+	}
+	r = e.run("", "scopes", "widgets", "items", "archive", "widgets", "items", "put", "widgets", "items", "history")
+	mustCode(t, r, 0)
+	if r.out != "widgets.items.read,widgets.items.write\n" {
+		t.Fatalf("%q", r.out)
+	}
+	r = e.run("", "scopes", "widgets", "items", "list", "widgets", "busy", "list", "--json")
+	mustCode(t, r, 0)
+	var res scopesResult
+	if err := json.Unmarshal([]byte(r.out), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.ReadOnly || len(res.Commands) != 2 || res.Commands[1].Command != "actindo widgets busy list" ||
+		len(res.Commands[1].Scopes) != 0 || !strings.Contains(r.err, "no fixed scope") {
+		t.Fatalf("%s %s", r.out, r.err)
+	}
+	mustCode(t, e.run("", "scopes", "widgets", "items", "nope"), errs.ExitUsage)
+	mustCode(t, e.run("", "scopes", "nosuchmodule", "list"), errs.ExitUsage)
+	mustCode(t, e.run("", "scopes", "widgets"), errs.ExitUsage)
 }
 
 func TestDescribe(t *testing.T) {
@@ -657,6 +831,7 @@ func TestDescribe(t *testing.T) {
 	var d struct {
 		Method    string
 		Path      string
+		Scopes    []string
 		Arguments []struct{ Name string }
 		Body      struct {
 			Required bool
@@ -671,6 +846,7 @@ func TestDescribe(t *testing.T) {
 		t.Fatalf("%v: %s", err, r.out)
 	}
 	if d.Method != "PUT" || d.Arguments[0].Name != "key" || !d.Body.Required || d.Body.Example["key"] != "W-1" ||
+		len(d.Scopes) != 1 || d.Scopes[0] != "widgets.items.write" ||
 		len(d.Body.Schema.Required) != 2 || d.Body.Schema.Properties["parent"] == nil {
 		t.Fatalf("%+v", d)
 	}
@@ -706,7 +882,7 @@ func TestLoginWithBrowser(t *testing.T) {
 	mustCode(t, r, 0)
 	var s authStatus
 	_ = json.Unmarshal([]byte(r.out), &s)
-	if !s.SignedIn || s.Host != e.fake.srv.URL || !s.Restriction.ReadOnly || len(s.Restriction.Scopes) != 2 {
+	if !s.SignedIn || s.Host != e.fake.srv.URL || s.Source != "server" || !s.Granted.ReadOnly {
 		t.Fatalf("status %s", r.out)
 	}
 	mustCode(t, e.run("", "--profile", "shop", "logout"), 0)

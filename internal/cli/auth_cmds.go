@@ -2,15 +2,18 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/actindo/actindo-cli/internal/api"
 	"github.com/actindo/actindo-cli/internal/auth"
 	"github.com/actindo/actindo-cli/internal/config"
 	"github.com/actindo/actindo-cli/internal/errs"
@@ -148,16 +151,23 @@ func restrictionText(p *config.Profile) string {
 	return "Requested restriction: " + strings.Join(parts, "; ") + " (the consent screen may have narrowed it further)."
 }
 
+// logoutTimeout bounds how long logout waits for the instance to end the login.
+const logoutTimeout = 30 * time.Second
+
 func (a *App) newLogoutCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "logout",
-		Short: "Remove the profile's tokens from this machine",
-		Long: `Remove the profile's tokens from the OS keychain.
+		Short: "End the login and remove the profile's tokens from this machine",
+		Long: `End the login on the instance and remove the profile's tokens from the OS
+keychain.
 
-The login itself stays listed under Connected apps in coreAI until it
+The CLI sends the refresh token to the instance's revocation endpoint, which
+ends the whole login: it disappears from Connected apps in coreAI. If the
+instance cannot be reached, or does not offer revocation, the tokens are
+still removed here, and the login stays under Connected apps until it
 expires; end it there to revoke it at once.`,
 		Args: cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			name, p, _, err := a.profile()
 			if err != nil {
 				return err
@@ -166,32 +176,123 @@ expires; end it there to revoke it at once.`,
 			if err != nil {
 				return err
 			}
+			host := "(no host)"
+			if p != nil && p.Host != "" {
+				host = p.Host
+			}
+			tokens, terr := st.Get(name)
+			if errors.Is(terr, auth.ErrNoTokens) {
+				a.infof("Profile %q holds no tokens on this machine; nothing to sign out of.", name)
+				return nil
+			}
+			attempted := terr == nil && p != nil && p.Host != ""
+			var revokeErr error
+			offered := true
+			if attempted {
+				offered, revokeErr = a.revoke(cmd.Context(), p.Host, tokens)
+			}
 			if err := st.Delete(name); err != nil {
 				return err
 			}
-			host := "(no host)"
-			if p != nil {
-				host = p.Host
+			switch {
+			case attempted && offered && revokeErr == nil:
+				a.infof("Signed out of %s (profile %q) and ended the login.", host, name)
+			case attempted && !offered:
+				a.infof("Signed out of %s (profile %q). The instance offers no revocation, so the login stays under Connected apps in coreAI until it expires; end it there to revoke it now.", host, name)
+			default:
+				reason := "no host or token to end it with"
+				if revokeErr != nil {
+					reason = problemText(revokeErr)
+				}
+				a.infof("Removed the tokens of profile %q from this machine, but the login could not be ended on %s (%s). It stays active until it expires; end it under Connected apps in coreAI to revoke it now.", name, host, reason)
 			}
-			a.infof("Signed out of %s (profile %q). The login stays under Connected apps in coreAI until it expires; end it there to revoke it now.", host, name)
 			return nil
 		},
 	}
 }
 
-type authStatus struct {
-	Profile        string     `json:"profile"`
-	Host           string     `json:"host,omitempty"`
-	SignedIn       bool       `json:"signedIn"`
-	SignedInAt     *time.Time `json:"signedInAt,omitempty"`
-	TokenExpiresAt *time.Time `json:"accessTokenExpiresAt,omitempty"`
-	Restriction    *struct {
-		ReadOnly bool     `json:"readOnly"`
-		Scopes   []string `json:"scopes"`
-	} `json:"requestedRestriction,omitempty"`
-	Problem  string   `json:"problem,omitempty"`
-	Profiles []string `json:"profiles"`
+// revoke ends the login behind the tokens. It reports whether the instance
+// offers revocation, and why ending the login failed.
+func (a *App) revoke(parent context.Context, origin string, t *auth.Tokens) (bool, error) {
+	ctx, cancel := contextWithTimeout(parent, logoutTimeout)
+	defer cancel()
+	oc := a.oauthClient(origin)
+	meta, err := oc.Discover(ctx)
+	if err != nil {
+		return true, err
+	}
+	if meta.RevocationEndpoint == "" {
+		return false, nil
+	}
+	token, hint := t.RefreshToken, "refresh_token"
+	if token == "" {
+		token, hint = t.AccessToken, "access_token"
+	}
+	return true, oc.Revoke(ctx, meta, token, hint)
 }
+
+func problemText(err error) string {
+	var e *errs.Error
+	if errors.As(err, &e) {
+		return strings.TrimSpace(e.Problem.Code + ": " + e.Problem.Detail)
+	}
+	return err.Error()
+}
+
+type restriction struct {
+	ReadOnly bool     `json:"readOnly"`
+	Scopes   []string `json:"scopes"`
+}
+
+// grantedRestriction is the restriction the instance reports for the login.
+type grantedRestriction struct {
+	ReadOnly bool `json:"readOnly"`
+	// Scopes the login may use; empty with AllRights.
+	Scopes []string `json:"scopes"`
+	// AllRights means no scope limit: the login has all of the user's rights.
+	AllRights bool `json:"allRights"`
+}
+
+type loginUser struct {
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName,omitempty"`
+	IdentityID  string `json:"identityId,omitempty"`
+}
+
+type authStatus struct {
+	Profile        string              `json:"profile"`
+	Host           string              `json:"host,omitempty"`
+	SignedIn       bool                `json:"signedIn"`
+	Source         string              `json:"source,omitempty"` // "server" or "local"
+	User           *loginUser          `json:"user,omitempty"`
+	Tenant         string              `json:"tenant,omitempty"`
+	LoginID        string              `json:"loginId,omitempty"`
+	SignedInAt     *time.Time          `json:"signedInAt,omitempty"`
+	TokenExpiresAt *time.Time          `json:"accessTokenExpiresAt,omitempty"`
+	LoginExpiresAt *time.Time          `json:"loginExpiresAt,omitempty"`
+	Granted        *grantedRestriction `json:"grantedRestriction,omitempty"`
+	Restriction    *restriction        `json:"requestedRestriction,omitempty"`
+	Problem        string              `json:"problem,omitempty"`
+	Profiles       []string            `json:"profiles"`
+}
+
+// currentLogin is GET /api/v1/identity/login.
+type currentLogin struct {
+	User   loginUser `json:"user"`
+	Tenant struct {
+		Host string `json:"host"`
+	} `json:"tenant"`
+	LoginID     string `json:"loginId"`
+	Restriction struct {
+		ReadOnly bool     `json:"readOnly"`
+		Scopes   []string `json:"scopes"` // null: all of the user's rights
+	} `json:"restriction"`
+	AuthorizedAt   time.Time `json:"authorizedAt"`
+	TokenExpiresAt time.Time `json:"tokenExpiresAt"`
+	LoginExpiresAt time.Time `json:"loginExpiresAt"`
+}
+
+const currentLoginPath = "/api/v1/identity/login"
 
 func (a *App) newAuthCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -202,11 +303,18 @@ func (a *App) newAuthCmd() *cobra.Command {
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "status",
-		Short: "Show the profile's instance, login restriction and token expiry",
-		Long: `Show the profile's instance, the restriction requested at sign-in and the
-token expiry. An expired access token is refreshed, so the status also tells
-whether the login is still valid. Exits with the auth exit code (3) when the
-profile is not signed in.`,
+		Short: "Show who is signed in, the login's restriction and when it ends",
+		Long: `Show the profile's instance and what the instance reports for the login: the
+user, the tenant, the restriction granted at consent (read-only, scopes or
+all your rights), when the access token expires and when the login ends.
+
+The status asks the instance, so it also tells whether the login is still
+valid; an expired access token is refreshed first. Exits with the auth exit
+code (3) when the profile is not signed in or the login has ended.
+
+An instance that does not report the login yet gets the restriction requested
+at sign-in instead ("requestedRestriction"; the consent screen may have
+narrowed it).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			name, p, f, err := a.profile()
@@ -222,28 +330,7 @@ profile is not signed in.`,
 				statusErr = errs.Auth("CLI.AUTH.NOT_SIGNED_IN", "profile %q is not signed in", name)
 			} else {
 				s.Host = p.Host
-				if !p.SignedInAt.IsZero() {
-					t := p.SignedInAt
-					s.SignedInAt = &t
-				}
-				s.Restriction = &struct {
-					ReadOnly bool     `json:"readOnly"`
-					Scopes   []string `json:"scopes"`
-				}{p.ReadOnly, p.Scopes}
-				if s.Restriction.Scopes == nil {
-					s.Restriction.Scopes = []string{}
-				}
-				sess, _, err := a.session()
-				if err != nil {
-					return err
-				}
-				if _, err := sess.AccessToken(cmd.Context()); err != nil {
-					statusErr = err
-				} else if t, err := sess.Tokens(); err == nil {
-					s.SignedIn = true
-					exp := t.ExpiresAt.UTC().Truncate(time.Second)
-					s.TokenExpiresAt = &exp
-				}
+				statusErr = a.loginStatus(cmd.Context(), p, &s)
 			}
 			if statusErr != nil {
 				var e *errs.Error
@@ -256,13 +343,85 @@ profile is not signed in.`,
 			if err := a.printStatus(s); err != nil {
 				return err
 			}
-			if statusErr != nil {
-				return statusErr
-			}
-			return nil
+			return statusErr
 		},
 	})
 	return cmd
+}
+
+// loginStatus fills the status from the instance's report of the login, or
+// from local data on an instance that does not report it.
+func (a *App) loginStatus(ctx context.Context, p *config.Profile, s *authStatus) error {
+	client, err := a.apiClient()
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(ctx, &api.Request{Method: http.MethodGet, Path: currentLoginPath})
+	var e *errs.Error
+	switch {
+	case err == nil:
+		var l currentLogin
+		if jerr := json.Unmarshal(resp.Body, &l); jerr != nil {
+			return errs.New(errs.ExitGeneral, "CLI.AUTH.LOGIN_RESPONSE", "unexpected answer from %s: %v", currentLoginPath, jerr)
+		}
+		s.SignedIn, s.Source = true, "server"
+		u := l.User
+		s.User = &u
+		s.Tenant = l.Tenant.Host
+		s.LoginID = l.LoginID
+		s.SignedInAt = utcTime(l.AuthorizedAt)
+		s.TokenExpiresAt = utcTime(l.TokenExpiresAt)
+		s.LoginExpiresAt = utcTime(l.LoginExpiresAt)
+		g := &grantedRestriction{ReadOnly: l.Restriction.ReadOnly, Scopes: l.Restriction.Scopes, AllRights: l.Restriction.Scopes == nil}
+		if g.Scopes == nil {
+			g.Scopes = []string{}
+		}
+		s.Granted = g
+		return nil
+	case errors.As(err, &e) && e.Exit == errs.ExitNotFound:
+		// An instance without the login report: show what this machine knows.
+		s.SignedIn, s.Source = true, "local"
+		if !p.SignedInAt.IsZero() {
+			s.SignedInAt = utcTime(p.SignedInAt)
+		}
+		r := &restriction{ReadOnly: p.ReadOnly, Scopes: p.Scopes}
+		if r.Scopes == nil {
+			r.Scopes = []string{}
+		}
+		s.Restriction = r
+		sess, _, serr := a.session()
+		if serr != nil {
+			return serr
+		}
+		if t, terr := sess.Tokens(); terr == nil {
+			s.TokenExpiresAt = utcTime(t.ExpiresAt)
+		}
+		return nil
+	default:
+		return err
+	}
+}
+
+func utcTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	u := t.UTC().Truncate(time.Second)
+	return &u
+}
+
+func describeRestriction(readOnly bool, scopes []string) string {
+	var parts []string
+	if readOnly {
+		parts = append(parts, "read-only")
+	}
+	if len(scopes) > 0 {
+		parts = append(parts, "scopes: "+strings.Join(scopes, ", "))
+	}
+	if len(parts) == 0 {
+		return "all your rights"
+	}
+	return strings.Join(parts, "; ")
 }
 
 func (a *App) printStatus(s authStatus) error {
@@ -275,39 +434,52 @@ func (a *App) printStatus(s authStatus) error {
 		return p.Print("application/json", b)
 	}
 	w := a.Stdout
-	_, _ = fmt.Fprintf(w, "Profile:      %s\n", s.Profile)
+	line := func(label, format string, args ...any) {
+		_, _ = fmt.Fprintf(w, "%-14s%s\n", label+":", fmt.Sprintf(format, args...))
+	}
+	line("Profile", "%s", s.Profile)
 	if s.Host == "" {
-		_, _ = fmt.Fprintln(w, "Host:         (none) — run: actindo login https://<prefix>.actindo.com")
+		line("Host", "(none) — run: actindo login https://<prefix>.actindo.com")
 		return nil
 	}
-	_, _ = fmt.Fprintf(w, "Host:         %s\n", s.Host)
+	line("Host", "%s", s.Host)
 	state := "signed in"
 	if !s.SignedIn {
 		state = "not signed in (" + s.Problem + ")"
 	}
-	_, _ = fmt.Fprintf(w, "Status:       %s\n", state)
-	if s.SignedInAt != nil {
-		_, _ = fmt.Fprintf(w, "Signed in at: %s\n", s.SignedInAt.Local().Format(time.RFC1123))
+	line("Status", "%s", state)
+	if s.User != nil {
+		who := s.User.Username
+		if s.User.DisplayName != "" && s.User.DisplayName != s.User.Username {
+			who = s.User.DisplayName + " (" + s.User.Username + ")"
+		}
+		line("User", "%s", who)
 	}
-	if s.TokenExpiresAt != nil {
-		_, _ = fmt.Fprintf(w, "Token until:  %s (refreshed automatically)\n", s.TokenExpiresAt.Local().Format(time.RFC1123))
+	if s.Tenant != "" && "https://"+s.Tenant != s.Host {
+		line("Tenant", "%s", s.Tenant)
+	}
+	if s.Granted != nil {
+		scopes := s.Granted.Scopes
+		if s.Granted.AllRights {
+			scopes = nil
+		}
+		line("Restriction", "%s (granted)", describeRestriction(s.Granted.ReadOnly, scopes))
 	}
 	if s.Restriction != nil {
-		r := "all your rights"
-		var parts []string
-		if s.Restriction.ReadOnly {
-			parts = append(parts, "read-only")
-		}
-		if len(s.Restriction.Scopes) > 0 {
-			parts = append(parts, "scopes: "+strings.Join(s.Restriction.Scopes, ", "))
-		}
-		if len(parts) > 0 {
-			r = strings.Join(parts, "; ")
-		}
-		_, _ = fmt.Fprintf(w, "Requested:    %s (as preselected at sign-in; the consent screen may have narrowed it)\n", r)
+		line("Requested", "%s (as preselected at sign-in; the consent screen may have narrowed it)",
+			describeRestriction(s.Restriction.ReadOnly, s.Restriction.Scopes))
+	}
+	if s.SignedInAt != nil {
+		line("Signed in at", "%s", s.SignedInAt.Local().Format(time.RFC1123))
+	}
+	if s.TokenExpiresAt != nil {
+		line("Token until", "%s (refreshed automatically)", s.TokenExpiresAt.Local().Format(time.RFC1123))
+	}
+	if s.LoginExpiresAt != nil {
+		line("Login ends", "%s (sign in again then)", s.LoginExpiresAt.Local().Format(time.RFC1123))
 	}
 	if len(s.Profiles) > 1 {
-		_, _ = fmt.Fprintf(w, "Profiles:     %s\n", strings.Join(s.Profiles, ", "))
+		line("Profiles", "%s", strings.Join(s.Profiles, ", "))
 	}
 	return nil
 }

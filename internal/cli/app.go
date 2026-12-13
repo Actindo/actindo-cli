@@ -46,6 +46,8 @@ type App struct {
 	fieldsFlag  string
 	jqFlag      string
 	verbose     bool
+
+	sources map[string]*spec.Source
 }
 
 // NewApp returns an app bound to the process's standard streams.
@@ -135,12 +137,20 @@ func (a *App) apiClient() (*api.Client, error) {
 	return c, nil
 }
 
-// source returns the spec source for an origin.
+// source returns the spec source for an origin. It is one per origin, so the
+// view ETags of the module list serve the module views read after it.
 func (a *App) source(origin string) *spec.Source {
+	if src, ok := a.sources[origin]; ok {
+		return src
+	}
 	src := &spec.Source{Origin: origin, HTTP: a.HTTP, MaxAge: specMaxAge, UserAgent: userAgent()}
 	if dir, err := config.CacheDir(); err == nil {
 		src.CacheDir = spec.HostCacheDir(dir, origin)
 	}
+	if a.sources == nil {
+		a.sources = map[string]*spec.Source{}
+	}
+	a.sources[origin] = src
 	return src
 }
 

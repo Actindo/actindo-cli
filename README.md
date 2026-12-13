@@ -103,18 +103,39 @@ scopes, intersected with your live rights. Both only preselect: you confirm the 
 the consent screen and can narrow it further there, never widen it beyond your own rights. To
 change a restriction, sign in again. **Use a restricted login for agents.**
 
+To find the scopes a task needs, name its commands:
+
+```sh
+actindo scopes materials get orders orders search    # material.materials.read,orders.orders.read
+actindo login https://<prefix>.actindo.com --scopes "$(actindo scopes materials get orders orders search)"
+```
+
+`actindo scopes` prints the scopes the API publishes for those commands, comma-separated for
+`--scopes`. Where a command accepts one of several scopes, it takes the first, unless another
+command already needs one of them. When every command only reads, it also suggests
+`--read-only`. With `--json` it lists each command with its scopes.
+
 **Tokens** are stored in the OS keychain (macOS Keychain, Windows Credential Manager, Linux
 Secret Service), one entry per profile, and refreshed automatically; refresh tokens rotate.
 On a machine without a keychain, set `ACTINDO_TOKEN_STORE=file` to keep them in a file only you
 can read (`tokens/<profile>.json` in the config directory).
 
 ```sh
-actindo auth status   # instance, requested restriction, token expiry
-actindo logout        # remove the tokens from this machine
+actindo auth status   # user, tenant, granted restriction, token expiry, when the login ends
+actindo logout        # end the login and remove the tokens from this machine
 ```
 
-`logout` removes the tokens locally. The login itself stays listed under **Connected apps** in
-coreAI until it expires; end it there to revoke it at once.
+`auth status` asks the tenant about the login (`GET /api/v1/identity/login`): who is signed
+in, the restriction granted on the consent screen (read-only, scopes or all your rights), when
+the access token expires and when the login ends. It exits with code 3 when the profile is not
+signed in or the login has ended. With `--json`, `grantedRestriction` holds `readOnly`, `scopes`
+and `allRights`, so an agent can check whether it may write before it tries. A tenant that does
+not report the login yet gets the restriction requested at sign-in, as `requestedRestriction`.
+
+`logout` ends the login on the tenant (OAuth token revocation, RFC 7009): it disappears from
+**Connected apps** in coreAI. Then it removes the tokens from this machine. If the tenant cannot
+be reached or does not offer revocation, the tokens are still removed and the login stays under
+Connected apps until it expires; end it there to revoke it at once.
 
 **Profiles** name a tenant, so you can work with several:
 
@@ -127,11 +148,13 @@ The default profile is `default`.
 
 ## Commands
 
-The module commands come from the tenant itself: the CLI reads the tenant's OpenAPI description
-(`/docs/swagger-config` and `/docs/modules/<module>/json`), so the commands always match the API
-version the tenant runs. The description is cached per tenant and revalidated with its `ETag`
-at most once a minute. When you are not signed in, a snapshot bundled with the CLI serves
-`--help` only.
+The module commands come from the tenant itself: the CLI reads the tenant's module list
+(`/docs/modules`: each module's name, description and current view `ETag`) and the OpenAPI
+view of the module you call (`/docs/modules/<module>/json`), so the commands always match the API
+version the tenant runs. Both are cached per tenant and revalidated at most once a minute: the
+module list with its `ETag`, and a cached view needs no request when the list reports it
+unchanged. Tenants without `/docs/modules` are read through `/docs/swagger-config`. When you are
+not signed in, a snapshot bundled with the CLI serves `--help` only.
 
 ```
 actindo <module> <resource…> <verb> [arguments] [flags]
@@ -171,14 +194,20 @@ When two operations would get the same name, a fixed rule decides:
   `-by-<parameter>`: `barcodes list` (all barcodes) and `barcodes list-by-sku <sku>`.
 - Should a name still be taken, a numeric suffix (`-2`) follows, in path order.
 
+**Names set by the API.** Where the derived name is poor, the API sets the command words below
+the module on the operation, as `x-actindo-command` (e.g. `barcodes list-for-material`). The CLI
+takes them verbatim; they are never renamed. A derived name that a set name takes gets the next
+free numeric suffix, and a derived verb that equals a word of a set name gets `-op`. The API's
+own check (`command-names.txt` in the coreAI repository) keeps every name unique.
+
 A renamed path or changed method in the API renames its command.
 
 **Discover** what a command does and expects:
 
 ```sh
 actindo materials --help
-actindo materials put --help        # summary, description, required scope, flags
-actindo materials put --describe    # parameters, body schema and an example, as JSON
+actindo materials put --help        # summary, description, scopes, flags
+actindo materials put --describe    # parameters, scopes, body schema and an example, as JSON
 ```
 
 **Any other request**, like `gh api`:
@@ -302,6 +331,10 @@ change:
 go run ./internal/tools/snapshot -origin https://<prefix>.actindo.com
 go run ./internal/tools/notice
 ```
+
+The snapshot tool also reads an export of the API's documents (`-dir`: `module-list.json` and
+`modules/<key>.json`). `-names <file>` writes every command as `<module> <words>\t<METHOD>
+<path>`, the form of the coreAI repository's `command-names.txt`; the two must be equal.
 
 Releases: pushing a version tag without a `v` (`1.0.0`) runs [GoReleaser](.goreleaser.yaml), which publishes the archives
 (each with `LICENSE`, `NOTICE` and this README), `checksums.txt`, `install.sh` and `install.ps1`
