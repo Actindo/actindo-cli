@@ -34,8 +34,7 @@ $cpu = $env:PROCESSOR_ARCHITEW6432
 if (-not $cpu) { $cpu = $env:PROCESSOR_ARCHITECTURE }
 switch ($cpu) {
     'AMD64' { $arch = 'amd64' }
-    'ARM64' { $arch = 'arm64' }
-    default { Fail "unsupported architecture $cpu" }
+    default { Fail "unsupported architecture $cpu; Windows is supported on amd64" }
 }
 
 if ($Version) {

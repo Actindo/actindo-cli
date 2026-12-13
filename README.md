@@ -57,7 +57,7 @@ curl -fsSL https://github.com/actindo/actindo-cli/releases/latest/download/insta
 $env:ACTINDO_VERSION = "1.4.0"; irm https://github.com/actindo/actindo-cli/releases/latest/download/install.ps1 | iex
 ```
 
-Binaries exist for macOS, Linux and Windows on amd64 and arm64. You can also download an archive
+Binaries exist for macOS (Apple silicon and Intel), Linux (amd64) and Windows (amd64). You can also download an archive
 from the [releases page](https://github.com/actindo/actindo-cli/releases) and check it with
 `sha256sum -c checksums.txt --ignore-missing`.
 
