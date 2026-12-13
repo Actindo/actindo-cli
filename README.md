@@ -1,5 +1,8 @@
 # actindo CLI
 
+> [!IMPORTANT]
+> The CLI works **only with coreAI**. It does **not** work with Core1 accounts.
+
 `actindo` is the command-line client for **coreAI**, in the style of the AWS, Sentry and GitHub
 CLIs. Every command is one call to the coreAI API of your tenant, run as the signed-in user.
 
