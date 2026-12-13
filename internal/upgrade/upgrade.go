@@ -59,15 +59,15 @@ func AssetName(goos, goarch string) string {
 	return fmt.Sprintf("actindo_%s_%s.%s", goos, goarch, ext)
 }
 
-var tagPattern = regexp.MustCompile(`^v\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$`)
+// Release tags are plain versions without a "v" prefix: 1.4.0.
+var tagPattern = regexp.MustCompile(`^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$`)
 
-// NormalizeTag turns "1.4.0" into "v1.4.0".
+// NormalizeTag turns a version such as "1.4.0" (or "v1.4.0") into its
+// release tag, "1.4.0".
 func NormalizeTag(v string) (string, error) {
-	if !strings.HasPrefix(v, "v") {
-		v = "v" + v
-	}
+	v = strings.TrimPrefix(v, "v")
 	if !tagPattern.MatchString(v) {
-		return "", errs.Usage("invalid version %q, expected e.g. 1.4.0", strings.TrimPrefix(v, "v"))
+		return "", errs.Usage("invalid version %q, expected e.g. 1.4.0", v)
 	}
 	return v, nil
 }
