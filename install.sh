@@ -44,6 +44,9 @@ case "$(uname -m)" in
   arm64|aarch64) arch=arm64 ;;
   *) fail "unsupported architecture $(uname -m)" ;;
 esac
+if [ "$os" = linux ] && [ "$arch" = arm64 ]; then
+  fail "no Linux arm64 build is published; Linux is supported on amd64"
+fi
 
 if [ -n "$version" ]; then
   version="${version#v}"
