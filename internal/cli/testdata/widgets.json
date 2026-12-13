@@ -1,0 +1,89 @@
+{
+  "openapi": "3.2.0",
+  "info": { "title": "coreAI API", "version": "test" },
+  "paths": {
+    "/api/v1/widgets/items": {
+      "get": {
+        "summary": "List items",
+        "description": "Lists items.\n\nRequired scope: `widgets.items.read`",
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0, "default": 0 } },
+          { "name": "includeCount", "in": "query", "schema": { "type": "boolean", "default": false } },
+          { "name": "tag", "in": "query", "schema": { "type": "array", "items": { "type": "string" } } },
+          { "name": "status", "in": "query", "schema": { "anyOf": [ { "type": "string", "enum": ["active"] }, { "type": "string", "enum": ["archived"] } ] } },
+          { "name": "fields", "in": "query", "description": "A parameter that clashes with --fields.", "schema": { "type": "string" } }
+        ]
+      },
+      "post": {
+        "summary": "Create an item",
+        "parameters": [
+          { "name": "idempotency-key", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Item" } } }
+        }
+      }
+    },
+    "/api/v1/widgets/items/{key}": {
+      "parameters": [
+        { "name": "key", "in": "path", "required": true, "description": "The item key.", "schema": { "type": "string" } }
+      ],
+      "get": { "summary": "Get an item" },
+      "put": {
+        "summary": "Create or replace an item",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/Item" },
+              "example": { "key": "W-1", "name": "Widget" }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Update an item",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } }
+      },
+      "delete": { "summary": "Delete an item" }
+    },
+    "/api/v1/widgets/items/{key}/archive": {
+      "post": {
+        "summary": "Archive an item",
+        "parameters": [
+          { "name": "key", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "idempotency-key", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ]
+      }
+    },
+    "/api/v1/widgets/items/search": {
+      "query": {
+        "summary": "Search items",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } }
+      },
+      "post": {
+        "summary": "Search items",
+        "deprecated": true,
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } }
+      }
+    },
+    "/api/v1/widgets/busy": {
+      "get": { "summary": "Rate-limited endpoint" }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Item": {
+        "type": "object",
+        "required": ["key", "name"],
+        "properties": {
+          "key": { "type": "string" },
+          "name": { "type": "string" },
+          "parent": { "$ref": "#/components/schemas/Item" }
+        }
+      }
+    }
+  }
+}
