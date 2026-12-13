@@ -40,7 +40,7 @@ switch ($cpu) {
 if ($Version) {
     $Version = $Version.TrimStart('v')
     if ($Version -notmatch '^[0-9A-Za-z.+-]+$') { Fail "invalid version $Version" }
-    $base = "$releases/download/v$Version"
+    $base = "$releases/download/$Version"
 } else {
     $base = "$releases/latest/download"
 }

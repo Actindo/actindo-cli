@@ -53,7 +53,7 @@ if [ -n "$version" ]; then
   case "$version" in
     *[!0-9A-Za-z.+-]*|"") fail "invalid version $version" ;;
   esac
-  base="$releases/download/v$version"
+  base="$releases/download/$version"
 else
   base="$releases/latest/download"
 fi

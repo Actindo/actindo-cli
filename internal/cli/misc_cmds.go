@@ -236,7 +236,7 @@ in place.`,
 			if err != nil {
 				return err
 			}
-			current := "v" + strings.TrimPrefix(version.Version, "v")
+			current := strings.TrimPrefix(version.Version, "v")
 			if check {
 				_, _ = fmt.Fprintf(a.Stdout, "current %s, available %s\n", current, tag)
 				return nil

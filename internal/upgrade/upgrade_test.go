@@ -37,10 +37,10 @@ func releaseServer(t *testing.T, archive []byte, sum string) *httptest.Server {
 	asset := AssetName("linux", "amd64")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/releases/latest", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/releases/tag/v1.4.0", http.StatusFound)
+		http.Redirect(w, r, "/releases/tag/1.4.0", http.StatusFound)
 	})
-	mux.HandleFunc("/releases/download/v1.4.0/"+asset, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(archive) })
-	mux.HandleFunc("/releases/download/v1.4.0/checksums.txt", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/releases/download/1.4.0/"+asset, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(archive) })
+	mux.HandleFunc("/releases/download/1.4.0/checksums.txt", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, "%s  other.zip\n%s  %s\n", sum, sum, asset)
 	})
 	srv := httptest.NewServer(mux)
@@ -54,7 +54,7 @@ func TestDownloadVerifiesChecksum(t *testing.T) {
 	srv := releaseServer(t, archive, hex.EncodeToString(s[:]))
 	u := &Updater{BaseURL: srv.URL + "/releases", GOOS: "linux", GOARCH: "amd64"}
 	tag, err := u.Latest(context.Background())
-	if err != nil || tag != "v1.4.0" {
+	if err != nil || tag != "1.4.0" {
 		t.Fatalf("%q %v", tag, err)
 	}
 	bin, err := u.Download(context.Background(), tag)
@@ -67,7 +67,7 @@ func TestDownloadVerifiesChecksum(t *testing.T) {
 	if _, err := u.Download(context.Background(), tag); err == nil {
 		t.Fatal("checksum mismatch accepted")
 	}
-	if _, err := u.Download(context.Background(), "v9.9.9"); err == nil {
+	if _, err := u.Download(context.Background(), "9.9.9"); err == nil {
 		t.Fatal("missing release accepted")
 	}
 }
@@ -91,7 +91,7 @@ func TestReplace(t *testing.T) {
 }
 
 func TestNormalizeTag(t *testing.T) {
-	if v, err := NormalizeTag("1.4.0"); err != nil || v != "v1.4.0" {
+	if v, err := NormalizeTag("v1.4.0"); err != nil || v != "1.4.0" {
 		t.Fatalf("%q %v", v, err)
 	}
 	if _, err := NormalizeTag("latest; rm"); err == nil {

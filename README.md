@@ -303,7 +303,7 @@ go run ./internal/tools/snapshot -origin https://<prefix>.actindo.com
 go run ./internal/tools/notice
 ```
 
-Releases: pushing a tag `v*` runs [GoReleaser](.goreleaser.yaml), which publishes the archives
+Releases: pushing a version tag without a `v` (`1.0.0`) runs [GoReleaser](.goreleaser.yaml), which publishes the archives
 (each with `LICENSE`, `NOTICE` and this README), `checksums.txt`, `install.sh` and `install.ps1`
 to GitHub Releases.
 
